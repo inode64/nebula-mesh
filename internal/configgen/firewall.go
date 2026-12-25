@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+
+	"github.com/forgekeep/nebula-mesh/internal/models"
 )
 
 // DefaultFirewallInbound and DefaultFirewallOutbound are the baseline policy a
@@ -39,10 +41,10 @@ type storedFirewallRule struct {
 // gets the baseline, which is not an error condition.
 //
 // It returns the safe defaults together with a non-nil error when the JSON is
-// malformed or any rule is unusable (an empty port or proto, no peer selector,
-// or an unparseable cidr/local_cidr). The missing selector in particular is
-// the work-322fy footgun: Nebula rejects a rule with neither group nor host,
-// failing the whole config on load. Returning
+// malformed or any rule is unusable (a port or proto Nebula cannot parse, no
+// peer selector, or an unparseable cidr/local_cidr). The missing selector in
+// particular is the work-322fy footgun: Nebula rejects a rule with neither
+// group nor host, failing the whole config on load. Returning
 // the defaults rather than the bad rules guarantees that wiring a network's
 // stored policy into a host config can never produce an agent config Nebula
 // refuses to load; the non-nil error lets the caller surface that the
@@ -72,11 +74,17 @@ func FirewallRulesFromJSON(jsonStr string) (inbound, outbound []FirewallRule, er
 func convertStoredRules(direction string, in []storedFirewallRule) ([]FirewallRule, error) {
 	out := make([]FirewallRule, 0, len(in))
 	for i, r := range in {
+		// Nebula ignores the port of an ICMP rule, but 1.10 still fails to load
+		// one it cannot parse. Dropping the whole policy over it would cut off
+		// hosts that work today.
+		if r.Proto == "icmp" && r.Port != "" && models.ValidateFirewallPortProto(r.Port, r.Proto) != nil {
+			r.Port = "any"
+		}
 		// Mirror the API write-time validation: a rule missing any selector
-		// would render a config Nebula rejects (empty group/host) or an
-		// ambiguous match (empty port/proto).
-		if r.Port == "" || r.Proto == "" {
-			return nil, fmt.Errorf("%s rule %d: port and proto must both be non-empty", direction, i)
+		// or with a port or proto Nebula cannot parse would render a config
+		// Nebula rejects.
+		if err := models.ValidateFirewallPortProto(r.Port, r.Proto); err != nil {
+			return nil, fmt.Errorf("%s rule %d: %w", direction, i, err)
 		}
 		if r.Group == "" && r.Cidr == "" {
 			return nil, fmt.Errorf("%s rule %d: a group or cidr must be set", direction, i)

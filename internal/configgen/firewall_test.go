@@ -66,6 +66,45 @@ func TestFirewallRulesFromJSON(t *testing.T) {
 			wantInbound: DefaultFirewallInbound,
 			wantOutLen:  len(DefaultFirewallOutbound),
 		},
+		{
+			name:        "unparseable port -> defaults + error",
+			json:        `{"inbound":[{"port":"abc","proto":"tcp","group":"admin"}],"outbound":[]}`,
+			wantErr:     true,
+			wantInbound: DefaultFirewallInbound,
+			wantOutLen:  len(DefaultFirewallOutbound),
+		},
+		{
+			name:        "inverted port range -> defaults + error",
+			json:        `{"inbound":[],"outbound":[{"port":"90-80","proto":"tcp","group":"any"}]}`,
+			wantErr:     true,
+			wantInbound: DefaultFirewallInbound,
+			wantOutLen:  len(DefaultFirewallOutbound),
+		},
+		{
+			name:        "unknown proto -> defaults + error",
+			json:        `{"inbound":[{"port":"22","proto":"sctp","group":"admin"}],"outbound":[]}`,
+			wantErr:     true,
+			wantInbound: DefaultFirewallInbound,
+			wantOutLen:  len(DefaultFirewallOutbound),
+		},
+		{
+			name: "uncommon ports that Nebula loads applied verbatim",
+			json: `{"inbound":[{"port":"0","proto":"tcp","group":"web"},{"port":"fragment","proto":"any","group":"web"},{"port":"80 - 90","proto":"tcp","group":"web"}],"outbound":[]}`,
+			wantInbound: []FirewallRule{
+				{Port: "0", Proto: "tcp", Group: "web"},
+				{Port: "fragment", Proto: "any", Group: "web"},
+				{Port: "80 - 90", Proto: "tcp", Group: "web"},
+			},
+		},
+		{
+			name: "unparseable ICMP port -> any, the other rules stay",
+			json: `{"inbound":[{"port":"echo","proto":"icmp","group":"any"},{"port":"8","proto":"icmp","group":"web"},{"port":"22","proto":"tcp","group":"admin"}],"outbound":[]}`,
+			wantInbound: []FirewallRule{
+				{Port: "any", Proto: "icmp", Group: "any"},
+				{Port: "8", Proto: "icmp", Group: "web"},
+				{Port: "22", Proto: "tcp", Group: "admin"},
+			},
+		},
 	}
 
 	for _, tc := range tests {
